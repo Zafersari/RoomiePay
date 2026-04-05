@@ -16,6 +16,7 @@ import {
   Alert,
   KeyboardAvoidingView,
   Platform,
+  Share,
 } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useAuth } from '../../contexts/AuthContext';
@@ -27,17 +28,18 @@ export default function CreateGroupScreen() {
   const [groupName, setGroupName] = useState<string>('');
   const [submitting, setSubmitting] = useState<boolean>(false);
   const [inviteCode, setInviteCode] = useState<string | null>(null);
+  const [createdGroupName, setCreatedGroupName] = useState<string>('');
 
   const handleCreate = async () => {
     if (!groupName.trim()) {
-      Alert.alert('Validation', 'Please enter a group name.');
+      Alert.alert('Doğrulama', 'Lütfen bir grup adı girin.');
       return;
     }
 
     setSubmitting(true);
 
     try {
-      /* ---- 1. Create the group ---- */
+      /* ---- 1. Grup oluştur ---- */
       const { data: group, error: groupError } = await supabase
         .from('groups')
         .insert({ name: groupName.trim() })
@@ -45,32 +47,33 @@ export default function CreateGroupScreen() {
         .single();
 
       if (groupError || !group) {
-        Alert.alert('Error', groupError?.message ?? 'Could not create group.');
+        Alert.alert('Hata', groupError?.message ?? 'Grup oluşturulamadı.');
         setSubmitting(false);
         return;
       }
 
-      /* ---- 2. Add the creator as the first member ---- */
+      /* ---- 2. Kurucuyu ilk üye olarak ekle ---- */
       const { error: memberError } = await supabase
         .from('group_members')
         .insert({ group_id: group.id, user_id: user?.id });
 
       if (memberError) {
-        Alert.alert('Error', memberError.message);
+        Alert.alert('Hata', memberError.message);
         setSubmitting(false);
         return;
       }
 
-      /* ---- 3. Show the invite code ---- */
+      /* ---- 3. Davet kodunu göster ---- */
       setInviteCode(group.invite_code);
+      setCreatedGroupName(group.name);
 
       Alert.alert(
-        'Group Created!',
-        `Share this invite code with your roommates:\n\n${group.invite_code}`,
-        [{ text: 'Go to Dashboard', onPress: () => router.back() }]
+        'Grup Oluşturuldu!',
+        `Bu davet kodunu ev arkadaşlarınla paylaş:\n\n${group.invite_code}`,
+        [{ text: 'Ana Sayfaya Dön', onPress: () => router.back() }]
       );
     } catch (err) {
-      Alert.alert('Unexpected Error', 'Something went wrong.');
+      Alert.alert('Beklenmeyen Hata', 'Bir şeyler yanlış gitti.');
     } finally {
       setSubmitting(false);
     }
@@ -82,29 +85,44 @@ export default function CreateGroupScreen() {
       behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
     >
       <View style={styles.form}>
-        <Text style={styles.title}>Create a New Group</Text>
+        <Text style={styles.title}>Yeni Grup Oluştur</Text>
         <Text style={styles.subtitle}>
-          Give your group a name — e.g. "Apartment 4B" or "Weekend Trip"
+          Grubuna bir isim ver — örn. "Ev Arkadaşları" veya "Hafta Sonu Kaçamağı"
         </Text>
 
-        <Text style={styles.label}>Group Name</Text>
+        <Text style={styles.label}>Grup Adı</Text>
         <TextInput
           style={styles.input}
-          placeholder="e.g. Ev Arkadaşları"
+          placeholder="örn. Ev Arkadaşları"
           placeholderTextColor="#9CA3AF"
           autoCapitalize="words"
           value={groupName}
           onChangeText={setGroupName}
         />
 
-        {/* Show invite code after creation */}
+        {/* Oluşturulduktan sonra davet kodunu göster */}
         {inviteCode && (
           <View style={styles.codeBanner}>
-            <Text style={styles.codeLabel}>Invite Code</Text>
+            <Text style={styles.codeLabel}>Davet Kodu</Text>
             <Text style={styles.codeValue}>{inviteCode}</Text>
             <Text style={styles.codeHint}>
-              Share this code so others can join your group.
+              Bu kodu paylaşarak başkalarının gruba katılmasını sağlayabilirsin.
             </Text>
+            <TouchableOpacity
+              style={styles.shareButton}
+              onPress={async () => {
+                try {
+                  await Share.share({
+                    message: `RoomiePay'de "${createdGroupName}" grubuna katıl!\n\nDavet kodu: ${inviteCode}\n\nUygulamayı aç ve bu kodu gir.`,
+                  });
+                } catch (err) {
+                  // Kullanıcı iptal etti
+                }
+              }}
+              activeOpacity={0.7}
+            >
+              <Text style={styles.shareButtonText}>Kodu Paylaş</Text>
+            </TouchableOpacity>
           </View>
         )}
 
@@ -115,7 +133,7 @@ export default function CreateGroupScreen() {
           activeOpacity={0.8}
         >
           <Text style={styles.buttonText}>
-            {submitting ? 'Creating…' : inviteCode ? 'Created!' : 'Create Group'}
+            {submitting ? 'Oluşturuluyor…' : inviteCode ? 'Oluşturuldu!' : 'Grup Oluştur'}
           </Text>
         </TouchableOpacity>
 
@@ -124,7 +142,7 @@ export default function CreateGroupScreen() {
           onPress={() => router.back()}
           activeOpacity={0.7}
         >
-          <Text style={styles.cancelText}>Cancel</Text>
+          <Text style={styles.cancelText}>İptal</Text>
         </TouchableOpacity>
       </View>
     </KeyboardAvoidingView>
@@ -198,6 +216,18 @@ const styles = StyleSheet.create({
     color: '#6B7280',
     marginTop: 8,
     textAlign: 'center',
+  },
+  shareButton: {
+    backgroundColor: '#059669',
+    borderRadius: 8,
+    paddingVertical: 10,
+    paddingHorizontal: 20,
+    marginTop: 12,
+  },
+  shareButtonText: {
+    color: '#FFFFFF',
+    fontSize: 14,
+    fontWeight: '600',
   },
   button: {
     backgroundColor: '#4F46E5',

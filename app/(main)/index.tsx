@@ -1,61 +1,132 @@
 /**
  * app/(main)/index.tsx
- * Dashboard screen – group-aware.
+ * Dashboard screen – group-aware, with guest support.
  *
  * Flow:
- *  1. Fetch the user's groups from group_members → groups.
- *  2. If no groups → show Create / Join buttons.
- *  3. If groups exist → show horizontally scrollable group chips.
- *  4. When a group is selected → fetch and display that group's expenses.
- *  5. Data refreshes every time the screen comes into focus (useFocusEffect).
+ *  1. If guest → fetch only the guest's group and show read-only view.
+ *  2. If authenticated user → original flow (fetch groups, switch, add expenses).
+ *  3. Guests see a banner and cannot add expenses or create/join new groups.
  */
 
+import { useFocusEffect } from '@react-navigation/native';
+import { useRouter } from 'expo-router';
 import React, { useCallback, useState } from 'react';
 import {
-  View,
-  Text,
+  ActivityIndicator,
+  Alert,
   FlatList,
-  TouchableOpacity,
-  StyleSheet,
   SafeAreaView,
   ScrollView,
-  ActivityIndicator,
+  Share,
+  StyleSheet,
+  Text,
+  TouchableOpacity,
+  View
 } from 'react-native';
-import { useRouter } from 'expo-router';
-import { useFocusEffect } from '@react-navigation/native';
 import { useAuth } from '../../contexts/AuthContext';
+import { useGuest } from '../../contexts/GuestContext';
+import { usePushNotifications } from '../../hooks/usePushNotifications';
+import { getRatesToTRY, CURRENCIES, getCurrencySymbol, type CurrencyCode } from '../../services/currency';
 import { supabase } from '../../services/supabase';
 import type { Expense, Group } from '../../types/database';
-import { formatCurrency, formatDate } from '../../utils/helpers';
+import { formatCurrency, formatDate, formatTRYApprox } from '../../utils/helpers';
 
 export default function DashboardScreen() {
   const { user, signOut } = useAuth();
+  const { guest, clearGuest } = useGuest();
   const router = useRouter();
+
+  const isGuest = !!guest && !user;
+
+  // Register for push notifications and save the token to Supabase.
+  // Only for authenticated users — guests don't need push tokens.
+  usePushNotifications(isGuest ? undefined : user?.id);
 
   const [groups, setGroups] = useState<Group[]>([]);
   const [selectedGroupId, setSelectedGroupId] = useState<string | null>(null);
   const [expenses, setExpenses] = useState<Expense[]>([]);
   const [totalSpent, setTotalSpent] = useState<number>(0);
   const [loading, setLoading] = useState<boolean>(true);
+  const [memberCount, setMemberCount] = useState<number>(0);
+  const [guestCount, setGuestCount] = useState<number>(0);
+  const [exchangeRates, setExchangeRates] = useState<Record<CurrencyCode, number>>(
+    { TRY: 1, USD: 38, EUR: 42 }
+  );
+  const [displayCurrency, setDisplayCurrency] = useState<CurrencyCode>('TRY');
+
+  /* ---- Cycle display currency on balance card tap ---- */
+  const cycleDisplayCurrency = () => {
+    const codes: CurrencyCode[] = CURRENCIES.map((c) => c.code);
+    const idx = codes.indexOf(displayCurrency);
+    setDisplayCurrency(codes[(idx + 1) % codes.length]);
+  };
+
+  /** Convert totalSpent (which is in TRY) to the display currency */
+  const displayTotal =
+    displayCurrency === 'TRY'
+      ? totalSpent
+      : totalSpent / (exchangeRates[displayCurrency] ?? 1);
 
   /* ---------------------------------------------------------------- */
   /*  Refresh data every time the screen is focused                    */
   /* ---------------------------------------------------------------- */
   useFocusEffect(
     useCallback(() => {
-      fetchGroups();
-    }, [])
+      if (isGuest) {
+        fetchGuestGroup();
+      } else if (user?.id) {
+        fetchGroups();
+      } else {
+        // No user and no guest (e.g. just after sign-out) — clear local state
+        // so the dashboard doesn't run queries with undefined IDs.
+        setGroups([]);
+        setSelectedGroupId(null);
+        setExpenses([]);
+        setTotalSpent(0);
+        setLoading(false);
+      }
+    }, [guest, user])
   );
+
+  /* ---- Fetch the guest's single group ---- */
+  const fetchGuestGroup = async () => {
+    if (!guest) return;
+    setLoading(true);
+
+    try {
+      const { data: group, error } = await supabase
+        .from('groups')
+        .select('*')
+        .eq('id', guest.group_id)
+        .single();
+
+      if (error || !group) {
+        console.error('Error fetching guest group:', error?.message);
+        setLoading(false);
+        return;
+      }
+
+      const fetchedGroup = group as Group;
+      setGroups([fetchedGroup]);
+      setSelectedGroupId(fetchedGroup.id);
+      await fetchExpenses(fetchedGroup.id);
+    } catch (err) {
+      console.error('Unexpected error:', err);
+    } finally {
+      setLoading(false);
+    }
+  };
 
   /* ---- Fetch the user's groups ---- */
   const fetchGroups = async () => {
+    if (!user?.id) return;
     setLoading(true);
     try {
       // Get group IDs the user belongs to
       const { data: memberships, error: memErr } = await supabase
         .from('group_members')
         .select('group_id')
-        .eq('user_id', user?.id);
+        .eq('user_id', user.id);
 
       if (memErr) {
         console.error('Error fetching memberships:', memErr.message);
@@ -95,8 +166,8 @@ export default function DashboardScreen() {
       const activeId = stillExists
         ? selectedGroupId
         : fetchedGroups.length > 0
-        ? fetchedGroups[0].id
-        : null;
+          ? fetchedGroups[0].id
+          : null;
 
       setSelectedGroupId(activeId);
 
@@ -130,9 +201,42 @@ export default function DashboardScreen() {
 
       const fetched = (data as Expense[]) ?? [];
       setExpenses(fetched);
-      setTotalSpent(fetched.reduce((sum, e) => sum + Number(e.amount), 0));
+
+      // Calculate total in TRY using exchange rates
+      const rates = await getRatesToTRY();
+      setExchangeRates(rates);
+      const total = fetched.reduce((sum, e) => {
+        const cur = (e.currency || 'TRY') as CurrencyCode;
+        const rate = rates[cur] ?? 1;
+        return sum + Number(e.amount) * rate;
+      }, 0);
+      setTotalSpent(total);
     } catch (err) {
       console.error('Unexpected error fetching expenses:', err);
+    }
+
+    // Fetch member & guest counts
+    await fetchGroupCounts(groupId);
+  };
+
+  /* ---- Fetch member and guest counts for a group ---- */
+  const fetchGroupCounts = async (groupId: string) => {
+    try {
+      const [membersRes, guestsRes] = await Promise.all([
+        supabase
+          .from('group_members')
+          .select('user_id', { count: 'exact', head: true })
+          .eq('group_id', groupId),
+        supabase
+          .from('guest_members')
+          .select('id', { count: 'exact', head: true })
+          .eq('group_id', groupId),
+      ]);
+
+      setMemberCount(membersRes.count ?? 0);
+      setGuestCount(guestsRes.count ?? 0);
+    } catch (err) {
+      console.error('Error fetching group counts:', err);
     }
   };
 
@@ -142,45 +246,170 @@ export default function DashboardScreen() {
     await fetchExpenses(groupId);
   };
 
+  /* ---- Share invite code ---- */
+  const handleShareInviteCode = async () => {
+    if (!selectedGroup) return;
+    try {
+      await Share.share({
+        message: `RoomiePay'de "${selectedGroup.name}" grubuna katıl!\n\nDavet kodu: ${selectedGroup.invite_code}\n\nUygulamayı aç ve bu kodu gir.`,
+      });
+    } catch (err) {
+      // User cancelled share
+    }
+  };
+
+  /* ---- Handle sign out (guest or user) ---- */
+  const handleSignOut = () => {
+    if (isGuest) {
+      clearGuest();
+      router.replace('/(auth)/login');
+    } else {
+      signOut();
+    }
+  };
+
   /* ---- Find the currently selected group's name ---- */
   const selectedGroup = groups.find((g) => g.id === selectedGroupId);
 
+  /* ---- Delete an expense ---- */
+  const handleDeleteExpense = (expenseId: string) => {
+    Alert.alert(
+      'Harcamayı Sil',
+      'Bu harcamayı silmek istediğinize emin misiniz?',
+      [
+        { text: 'İptal', style: 'cancel' },
+        {
+          text: 'Sil',
+          style: 'destructive',
+          onPress: async () => {
+            try {
+              const { error } = await supabase
+                .from('expenses')
+                .delete()
+                .eq('id', expenseId);
+
+              if (error) {
+                Alert.alert('Hata', error.message);
+              } else {
+                // Refresh the list
+                if (selectedGroupId) {
+                  await fetchExpenses(selectedGroupId);
+                }
+              }
+            } catch (err) {
+              Alert.alert('Hata', 'Harcama silinemedi.');
+            }
+          },
+        },
+      ]
+    );
+  };
+
+  /* ---- Navigate to edit expense ---- */
+  const handleEditExpense = (expense: Expense) => {
+    router.push({
+      pathname: './edit-expense' as any,
+      params: {
+        expenseId: expense.id,
+        groupId: expense.group_id,
+        currentAmount: String(expense.amount),
+        currentDescription: expense.description,
+        currentCurrency: expense.currency || 'TRY',
+      },
+    });
+  };
+
   /* ---- Render a single expense row ---- */
-  const renderExpenseItem = ({ item }: { item: Expense }) => (
-    <View style={styles.expenseCard}>
-      <View style={styles.expenseInfo}>
-        <Text style={styles.expenseDescription}>{item.description}</Text>
-        <Text style={styles.expenseDate}>{formatDate(item.created_at)}</Text>
+  const renderExpenseItem = ({ item }: { item: Expense }) => {
+    const isOwner = !isGuest && user?.id === item.paid_by;
+    const cur = (item.currency || 'TRY') as CurrencyCode;
+    const isForeign = cur !== 'TRY';
+    const tryAmount = isForeign
+      ? Number(item.amount) * (exchangeRates[cur] ?? 1)
+      : 0;
+
+    return (
+      <View style={styles.expenseCard}>
+        <View style={styles.expenseInfo}>
+          <Text style={styles.expenseDescription}>{item.description}</Text>
+          <Text style={styles.expenseDate}>{formatDate(item.created_at)}</Text>
+        </View>
+        <View style={styles.amountColumn}>
+          <Text style={styles.expenseAmount}>
+            {formatCurrency(Number(item.amount), cur)}
+          </Text>
+          {isForeign && (
+            <Text style={styles.tryEquivalent}>
+              {formatTRYApprox(tryAmount)}
+            </Text>
+          )}
+        </View>
+        {isOwner && (
+          <View style={styles.expenseActions}>
+            <TouchableOpacity
+              style={styles.actionButton}
+              onPress={() => handleEditExpense(item)}
+              activeOpacity={0.7}
+            >
+              <Text style={styles.editIcon}>✏️</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={styles.actionButton}
+              onPress={() => handleDeleteExpense(item.id)}
+              activeOpacity={0.7}
+            >
+              <Text style={styles.deleteIcon}>🗑️</Text>
+            </TouchableOpacity>
+          </View>
+        )}
       </View>
-      <Text style={styles.expenseAmount}>{formatCurrency(Number(item.amount))}</Text>
-    </View>
-  );
+    );
+  };
 
   /* ================================================================ */
   /*  RENDER                                                          */
   /* ================================================================ */
   return (
     <SafeAreaView style={styles.container}>
-      {/* ---- Top bar ---- */}
+      {/* ---- Üst bar ---- */}
       <View style={styles.topBar}>
         <Text style={styles.greeting}>
-          Hi, {user?.email?.split('@')[0] ?? 'Roomie'}!
+          {isGuest
+            ? `Merhaba, ${guest?.display_name ?? 'Misafir'}!`
+            : `Merhaba, ${user?.email?.split('@')[0] ?? 'Arkadaş'}!`}
         </Text>
-        <TouchableOpacity onPress={signOut} style={styles.signOutButton}>
-          <Text style={styles.signOutText}>Sign Out</Text>
+        <TouchableOpacity onPress={handleSignOut} style={styles.signOutButton}>
+          <Text style={styles.signOutText}>Çıkış</Text>
         </TouchableOpacity>
       </View>
+
+      {/* ---- Guest banner ---- */}
+      {isGuest && (
+        <View style={styles.guestBanner}>
+          <Text style={styles.guestBannerText}>
+            Misafir olarak görüntülüyorsunuz. Harcama eklemek için hesap oluşturun.
+          </Text>
+          <TouchableOpacity
+            onPress={() => {
+              clearGuest();
+              router.replace('/(auth)/register');
+            }}
+          >
+            <Text style={styles.guestBannerLink}>Hesap Oluştur</Text>
+          </TouchableOpacity>
+        </View>
+      )}
 
       {loading ? (
         <View style={styles.loaderWrap}>
           <ActivityIndicator size="large" color="#4F46E5" />
         </View>
       ) : groups.length === 0 ? (
-        /* ---- No groups: show create / join ---- */
+        /* ---- Grup yok: oluştur / katıl ---- */
         <View style={styles.noGroupContainer}>
-          <Text style={styles.noGroupTitle}>Welcome to RoomiePay!</Text>
+          <Text style={styles.noGroupTitle}>RoomiePay'e Hoş Geldin!</Text>
           <Text style={styles.noGroupSubtitle}>
-            Create a group for your household or join one with an invite code.
+            Ev arkadaşların için bir grup oluştur ya da davet koduyla mevcut bir gruba katıl.
           </Text>
 
           <TouchableOpacity
@@ -188,7 +417,7 @@ export default function DashboardScreen() {
             onPress={() => router.push('./create-group' as any)}
             activeOpacity={0.8}
           >
-            <Text style={styles.primaryButtonText}>Create a Group</Text>
+            <Text style={styles.primaryButtonText}>Grup Oluştur</Text>
           </TouchableOpacity>
 
           <TouchableOpacity
@@ -196,83 +425,159 @@ export default function DashboardScreen() {
             onPress={() => router.push('./join-group' as any)}
             activeOpacity={0.8}
           >
-            <Text style={styles.secondaryButtonText}>Join with Invite Code</Text>
+            <Text style={styles.secondaryButtonText}>Davet Koduyla Katıl</Text>
           </TouchableOpacity>
         </View>
       ) : (
         /* ---- Groups exist ---- */
         <>
-          {/* ---- Group selector chips ---- */}
-          <View style={styles.groupSection}>
-            <View style={styles.groupHeader}>
-              <Text style={styles.sectionTitle}>Your Groups</Text>
-              <View style={styles.groupActions}>
-                <TouchableOpacity
-                  style={styles.smallButton}
-                  onPress={() => router.push('./create-group' as any)}
-                >
-                  <Text style={styles.smallButtonText}>+ New</Text>
-                </TouchableOpacity>
-                <TouchableOpacity
-                  style={styles.smallButton}
-                  onPress={() => router.push('./join-group' as any)}
-                >
-                  <Text style={styles.smallButtonText}>Join</Text>
-                </TouchableOpacity>
-              </View>
-            </View>
-
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              contentContainerStyle={styles.chipRow}
-            >
-              {groups.map((group) => (
-                <TouchableOpacity
-                  key={group.id}
-                  style={[
-                    styles.chip,
-                    group.id === selectedGroupId && styles.chipActive,
-                  ]}
-                  onPress={() => selectGroup(group.id)}
-                  activeOpacity={0.7}
-                >
-                  <Text
-                    style={[
-                      styles.chipText,
-                      group.id === selectedGroupId && styles.chipTextActive,
-                    ]}
+          {/* ---- Grup seçici çipler (sadece kayıtlı kullanıcılar için) ---- */}
+          {!isGuest && (
+            <View style={styles.groupSection}>
+              <View style={styles.groupHeader}>
+                <Text style={styles.sectionTitle}>Gruplarım</Text>
+                <View style={styles.groupActions}>
+                  <TouchableOpacity
+                    style={styles.smallButton}
+                    onPress={() => router.push('./create-group' as any)}
                   >
-                    {group.name}
-                  </Text>
-                </TouchableOpacity>
-              ))}
-            </ScrollView>
-          </View>
+                    <Text style={styles.smallButtonText}>+ Yeni</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    style={styles.smallButton}
+                    onPress={() => router.push('./join-group' as any)}
+                  >
+                    <Text style={styles.smallButtonText}>Katıl</Text>
+                  </TouchableOpacity>
+                </View>
+              </View>
 
-          {/* ---- Balance card ---- */}
-          <View style={styles.balanceCard}>
-            <Text style={styles.balanceLabel}>
-              {selectedGroup?.name ?? 'Group'} Spending
-            </Text>
-            <Text style={styles.balanceAmount}>{formatCurrency(totalSpent)}</Text>
-          </View>
-
-          {/* ---- Invite code hint ---- */}
-          {selectedGroup && (
-            <View style={styles.inviteRow}>
-              <Text style={styles.inviteLabel}>Invite code: </Text>
-              <Text style={styles.inviteCode}>{selectedGroup.invite_code}</Text>
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={styles.chipRow}
+              >
+                {groups.map((group) => (
+                  <TouchableOpacity
+                    key={group.id}
+                    style={[
+                      styles.chip,
+                      group.id === selectedGroupId && styles.chipActive,
+                    ]}
+                    onPress={() => selectGroup(group.id)}
+                    activeOpacity={0.7}
+                  >
+                    <Text
+                      style={[
+                        styles.chipText,
+                        group.id === selectedGroupId && styles.chipTextActive,
+                      ]}
+                    >
+                      {group.name}
+                    </Text>
+                  </TouchableOpacity>
+                ))}
+              </ScrollView>
             </View>
           )}
 
-          {/* ---- Expenses list ---- */}
-          <Text style={styles.sectionTitle}>Recent Expenses</Text>
+          {/* ---- Group name for guests ---- */}
+          {isGuest && selectedGroup && (
+            <View style={styles.guestGroupHeader}>
+              <Text style={styles.sectionTitle}>{selectedGroup.name}</Text>
+            </View>
+          )}
+
+          {/* ---- Bakiye kartı (tıklayınca kur değişir) ---- */}
+          <TouchableOpacity
+            style={styles.balanceCard}
+            onPress={cycleDisplayCurrency}
+            activeOpacity={0.85}
+          >
+            <Text style={styles.balanceLabel}>
+              {selectedGroup?.name ?? 'Grup'} Toplam Harcama
+            </Text>
+            <Text style={styles.balanceAmount}>
+              {formatCurrency(displayTotal, displayCurrency)}
+            </Text>
+            {displayCurrency !== 'TRY' && (
+              <Text style={styles.balanceTryHint}>
+                {formatCurrency(totalSpent, 'TRY')}
+              </Text>
+            )}
+            <Text style={styles.balanceCurrencyHint}>
+              Kur değiştirmek için dokun · {getCurrencySymbol(displayCurrency)}
+            </Text>
+          </TouchableOpacity>
+
+          {/* ---- Grup Borç Durumu Butonu ---- */}
+          {selectedGroupId && (
+            <View style={styles.balancesButtonContainer}>
+              <TouchableOpacity
+                style={styles.balancesButton}
+                onPress={() =>
+                  router.push({
+                    pathname: './group-balances' as any,
+                    params: {
+                      groupId: selectedGroupId,
+                      groupName: selectedGroup?.name ?? 'Grup',
+                    },
+                  })
+                }
+                activeOpacity={0.8}
+              >
+                <Text style={styles.balancesButtonIcon}>⚖️</Text>
+                <Text style={styles.balancesButtonText}>Kimin Kime Borcu Var?</Text>
+              </TouchableOpacity>
+            </View>
+          )}
+
+          {/* ---- Üye & misafir sayısı (tıklanabilir) ---- */}
+          {selectedGroupId && (
+            <TouchableOpacity
+              style={styles.memberCountRow}
+              activeOpacity={0.7}
+              onPress={() =>
+                router.push({
+                  pathname: './group-members' as any,
+                  params: {
+                    groupId: selectedGroupId,
+                    groupName: selectedGroup?.name ?? 'Grup',
+                  },
+                })
+              }
+            >
+              <Text style={styles.memberCountText}>
+                👥 {memberCount} üye{guestCount > 0 ? ` · ${guestCount} misafir` : ''}
+              </Text>
+              <Text style={styles.memberCountArrow}>›</Text>
+            </TouchableOpacity>
+          )}
+
+          {/* ---- Invite code hint + share button (only for authenticated users) ---- */}
+          {!isGuest && selectedGroup && (
+            <View style={styles.inviteRow}>
+              <Text style={styles.inviteLabel}>Davet kodu: </Text>
+              <Text style={styles.inviteCode}>{selectedGroup.invite_code}</Text>
+              <TouchableOpacity
+                style={styles.shareButton}
+                onPress={handleShareInviteCode}
+                activeOpacity={0.7}
+              >
+                <Text style={styles.shareButtonText}>Paylaş</Text>
+              </TouchableOpacity>
+            </View>
+          )}
+
+          {/* ---- Harcamalar listesi ---- */}
+          <Text style={styles.sectionTitle}>Son Harcamalar</Text>
 
           {expenses.length === 0 ? (
             <View style={styles.emptyState}>
               <Text style={styles.emptyText}>
-                No expenses yet. Tap + to add one!
+                {isGuest
+                  ? 'Henüz harcama yok.'
+                  : 'Henüz harcama yok. Eklemek için + butonuna bas!'}
               </Text>
             </View>
           ) : (
@@ -287,8 +592,8 @@ export default function DashboardScreen() {
         </>
       )}
 
-      {/* ---- FAB: only show when a group is selected ---- */}
-      {selectedGroupId && (
+      {/* ---- FAB: only show for authenticated users when a group is selected ---- */}
+      {!isGuest && selectedGroupId && (
         <TouchableOpacity
           style={styles.fab}
           onPress={() =>
@@ -344,6 +649,36 @@ const styles = StyleSheet.create({
     color: '#DC2626',
     fontSize: 14,
     fontWeight: '600',
+  },
+
+  /* ---- Guest banner ---- */
+  guestBanner: {
+    backgroundColor: '#FEF3C7',
+    marginHorizontal: 20,
+    marginTop: 8,
+    borderRadius: 12,
+    padding: 14,
+    flexDirection: 'column',
+    alignItems: 'center',
+    gap: 6,
+  },
+  guestBannerText: {
+    fontSize: 13,
+    color: '#92400E',
+    textAlign: 'center',
+    lineHeight: 18,
+  },
+  guestBannerLink: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: '#4F46E5',
+  },
+
+  /* ---- Guest group header ---- */
+  guestGroupHeader: {
+    paddingHorizontal: 20,
+    paddingTop: 16,
+    marginBottom: 4,
   },
 
   /* ---- No groups state ---- */
@@ -463,6 +798,62 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     marginTop: 8,
   },
+  balanceTryHint: {
+    color: '#C7D2FE',
+    fontSize: 14,
+    fontWeight: '500',
+    marginTop: 4,
+  },
+  balanceCurrencyHint: {
+    color: 'rgba(255,255,255,0.5)',
+    fontSize: 11,
+    marginTop: 10,
+  },
+
+  /* ---- Balances Button ---- */
+  balancesButtonContainer: {
+    paddingHorizontal: 20,
+    marginBottom: 16,
+    marginTop: -8,
+  },
+  balancesButton: {
+    flexDirection: 'row',
+    backgroundColor: '#FEF3C7',
+    paddingVertical: 12,
+    paddingHorizontal: 16,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  balancesButtonIcon: {
+    fontSize: 16,
+    marginRight: 8,
+  },
+  balancesButtonText: {
+    color: '#92400E',
+    fontSize: 15,
+    fontWeight: '600',
+  },
+
+  /* ---- Member & guest count ---- */
+  memberCountRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 12,
+    marginTop: -8,
+    gap: 6,
+  },
+  memberCountText: {
+    fontSize: 14,
+    color: '#6B7280',
+    fontWeight: '500',
+  },
+  memberCountArrow: {
+    fontSize: 18,
+    color: '#9CA3AF',
+    fontWeight: '600',
+  },
 
   /* ---- Invite code ---- */
   inviteRow: {
@@ -470,6 +861,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'center',
     marginBottom: 16,
+    gap: 8,
   },
   inviteLabel: {
     fontSize: 13,
@@ -480,6 +872,17 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     color: '#4F46E5',
     letterSpacing: 2,
+  },
+  shareButton: {
+    backgroundColor: '#EEF2FF',
+    paddingVertical: 4,
+    paddingHorizontal: 10,
+    borderRadius: 6,
+  },
+  shareButtonText: {
+    color: '#4F46E5',
+    fontSize: 12,
+    fontWeight: '600',
   },
 
   /* ---- Section title ---- */
@@ -529,6 +932,15 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     color: '#4F46E5',
   },
+  amountColumn: {
+    alignItems: 'flex-end',
+    marginRight: 4,
+  },
+  tryEquivalent: {
+    fontSize: 11,
+    color: '#9CA3AF',
+    marginTop: 2,
+  },
   emptyState: {
     justifyContent: 'center',
     alignItems: 'center',
@@ -537,6 +949,24 @@ const styles = StyleSheet.create({
   emptyText: {
     fontSize: 16,
     color: '#9CA3AF',
+  },
+
+  /* ---- Expense actions ---- */
+  expenseActions: {
+    flexDirection: 'row',
+    marginLeft: 8,
+    gap: 4,
+  },
+  actionButton: {
+    padding: 6,
+    borderRadius: 8,
+    backgroundColor: '#F3F4F6',
+  },
+  editIcon: {
+    fontSize: 14,
+  },
+  deleteIcon: {
+    fontSize: 14,
   },
 
   /* ---- FAB ---- */

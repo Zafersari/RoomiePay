@@ -1,16 +1,17 @@
 /**
  * app/index.tsx
  * Root index route – immediately redirects to the appropriate group.
- * This prevents a blank screen flash on cold start before AuthGate
- * has resolved the session.
+ * Supports both authenticated users and guests.
  */
 
 import { Redirect } from 'expo-router';
 import { useAuth } from '../contexts/AuthContext';
+import { useGuest } from '../contexts/GuestContext';
 import { View, ActivityIndicator, StyleSheet } from 'react-native';
 
 export default function RootIndex() {
   const { session, loading } = useAuth();
+  const { guest } = useGuest();
 
   if (loading) {
     return (
@@ -20,7 +21,7 @@ export default function RootIndex() {
     );
   }
 
-  if (session) {
+  if (session || guest) {
     return <Redirect href="/(main)" />;
   }
 

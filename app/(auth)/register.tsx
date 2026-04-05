@@ -35,7 +35,7 @@ export default function RegisterScreen() {
     if (!email || !password || !confirmPassword) return;
 
     if (password !== confirmPassword) {
-      Alert.alert('Validation Error', 'Passwords do not match.');
+      Alert.alert('Doğrulama Hatası', 'Şifreler eşleşmiyor.');
       return;
     }
 
@@ -52,14 +52,14 @@ export default function RegisterScreen() {
       {/* Header */}
       <View style={styles.header}>
         <Text style={styles.logo}>RoomiePay</Text>
-        <Text style={styles.subtitle}>Create a new account</Text>
+        <Text style={styles.subtitle}>Yeni bir hesap oluşturun</Text>
       </View>
 
       {/* Form */}
       <View style={styles.form}>
         <TextInput
           style={styles.input}
-          placeholder="Email"
+          placeholder="E-posta"
           placeholderTextColor="#9CA3AF"
           keyboardType="email-address"
           autoCapitalize="none"
@@ -69,7 +69,7 @@ export default function RegisterScreen() {
 
         <TextInput
           style={styles.input}
-          placeholder="Password"
+          placeholder="Şifre"
           placeholderTextColor="#9CA3AF"
           secureTextEntry
           value={password}
@@ -78,7 +78,7 @@ export default function RegisterScreen() {
 
         <TextInput
           style={styles.input}
-          placeholder="Confirm Password"
+          placeholder="Şifre (Tekrar)"
           placeholderTextColor="#9CA3AF"
           secureTextEntry
           value={confirmPassword}
@@ -92,17 +92,17 @@ export default function RegisterScreen() {
           activeOpacity={0.8}
         >
           <Text style={styles.buttonText}>
-            {submitting ? 'Creating Account…' : 'Create Account'}
+            {submitting ? 'Hesap oluşturuluyor…' : 'Hesap Oluştur'}
           </Text>
         </TouchableOpacity>
       </View>
 
       {/* Footer */}
       <View style={styles.footer}>
-        <Text style={styles.footerText}>Already have an account? </Text>
+        <Text style={styles.footerText}>Zaten hesabınız var mı? </Text>
         <Link href="/(auth)/login" asChild>
           <TouchableOpacity>
-            <Text style={styles.link}>Sign In</Text>
+            <Text style={styles.link}>Giriş Yap</Text>
           </TouchableOpacity>
         </Link>
       </View>

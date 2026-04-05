@@ -1,6 +1,6 @@
 /**
  * app/(main)/add-expense.tsx
- * Form screen for adding a new shared expense.
+ * Form screen for adding a new shared expense with currency selection.
  * Receives `groupId` as a route param from the dashboard.
  */
 
@@ -18,6 +18,8 @@ import {
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import { useAuth } from '../../contexts/AuthContext';
 import { supabase } from '../../services/supabase';
+import { sendExpenseNotification } from '../../services/notifications';
+import { CURRENCIES, type CurrencyCode } from '../../services/currency';
 
 export default function AddExpenseScreen() {
   const { user } = useAuth();
@@ -26,23 +28,24 @@ export default function AddExpenseScreen() {
 
   const [amount, setAmount] = useState<string>('');
   const [description, setDescription] = useState<string>('');
+  const [currency, setCurrency] = useState<CurrencyCode>('TRY');
   const [submitting, setSubmitting] = useState<boolean>(false);
 
   const handleSave = async () => {
-    /* ---- Validate group ---- */
+    /* ---- Grup kontrolü ---- */
     if (!groupId) {
-      Alert.alert('Error', 'No group selected. Please go back and select a group.');
+      Alert.alert('Hata', 'Grup seçilmedi. Lütfen geri dönüp bir grup seçin.');
       return;
     }
 
-    /* ---- Basic validation ---- */
-    const parsedAmount = parseFloat(amount);
+    /* ---- Temel doğrulama ---- */
+    const parsedAmount = parseFloat(amount.replace(',', '.'));
     if (!description.trim()) {
-      Alert.alert('Validation', 'Please enter a description.');
+      Alert.alert('Doğrulama', 'Lütfen bir açıklama girin.');
       return;
     }
     if (isNaN(parsedAmount) || parsedAmount <= 0) {
-      Alert.alert('Validation', 'Please enter a valid amount greater than 0.');
+      Alert.alert('Doğrulama', "Lütfen 0'dan büyük geçerli bir tutar girin.");
       return;
     }
 
@@ -51,23 +54,36 @@ export default function AddExpenseScreen() {
     try {
       const { error } = await supabase.from('expenses').insert({
         amount: parsedAmount,
+        currency,
         description: description.trim(),
         paid_by: user?.id,
         group_id: groupId,
       });
 
       if (error) {
-        Alert.alert('Error', error.message);
+        Alert.alert('Hata', error.message);
       } else {
-        Alert.alert('Success', 'Expense added!');
+        // Diğer grup üyelerine push bildirimi gönder (fire-and-forget)
+        if (user?.id) {
+          sendExpenseNotification(
+            groupId,
+            user.id,
+            parsedAmount,
+            description.trim()
+          );
+        }
+
+        Alert.alert('Başarılı', 'Harcama eklendi!');
         router.back();
       }
     } catch (err) {
-      Alert.alert('Unexpected Error', 'Could not save the expense.');
+      Alert.alert('Beklenmeyen Hata', 'Harcama kaydedilemedi.');
     } finally {
       setSubmitting(false);
     }
   };
+
+  const selectedCurrency = CURRENCIES.find((c) => c.code === currency);
 
   return (
     <KeyboardAvoidingView
@@ -75,22 +91,49 @@ export default function AddExpenseScreen() {
       behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
     >
       <View style={styles.form}>
-        {/* Amount */}
-        <Text style={styles.label}>Amount ($)</Text>
+        {/* Para birimi seçici */}
+        <Text style={styles.label}>Para Birimi</Text>
+        <View style={styles.currencyRow}>
+          {CURRENCIES.map((c) => (
+            <TouchableOpacity
+              key={c.code}
+              style={[
+                styles.currencyChip,
+                currency === c.code && styles.currencyChipActive,
+              ]}
+              onPress={() => setCurrency(c.code)}
+              activeOpacity={0.7}
+            >
+              <Text
+                style={[
+                  styles.currencyChipText,
+                  currency === c.code && styles.currencyChipTextActive,
+                ]}
+              >
+                {c.symbol} {c.code}
+              </Text>
+            </TouchableOpacity>
+          ))}
+        </View>
+
+        {/* Tutar */}
+        <Text style={styles.label}>
+          Tutar ({selectedCurrency?.symbol ?? '₺'})
+        </Text>
         <TextInput
           style={styles.input}
-          placeholder="0.00"
+          placeholder="0,00"
           placeholderTextColor="#9CA3AF"
           keyboardType="decimal-pad"
           value={amount}
           onChangeText={setAmount}
         />
 
-        {/* Description */}
-        <Text style={styles.label}>Description</Text>
+        {/* Açıklama */}
+        <Text style={styles.label}>Açıklama</Text>
         <TextInput
           style={[styles.input, styles.textArea]}
-          placeholder="e.g. Groceries, Utilities, Dinner…"
+          placeholder="örn. Market, Fatura, Yemek…"
           placeholderTextColor="#9CA3AF"
           multiline
           numberOfLines={3}
@@ -98,7 +141,7 @@ export default function AddExpenseScreen() {
           onChangeText={setDescription}
         />
 
-        {/* Save Button */}
+        {/* Kaydet */}
         <TouchableOpacity
           style={[styles.button, submitting && styles.buttonDisabled]}
           onPress={handleSave}
@@ -106,17 +149,17 @@ export default function AddExpenseScreen() {
           activeOpacity={0.8}
         >
           <Text style={styles.buttonText}>
-            {submitting ? 'Saving…' : 'Save Expense'}
+            {submitting ? 'Kaydediliyor…' : 'Harcamayı Kaydet'}
           </Text>
         </TouchableOpacity>
 
-        {/* Cancel */}
+        {/* İptal */}
         <TouchableOpacity
           style={styles.cancelButton}
           onPress={() => router.back()}
           activeOpacity={0.7}
         >
-          <Text style={styles.cancelText}>Cancel</Text>
+          <Text style={styles.cancelText}>İptal</Text>
         </TouchableOpacity>
       </View>
     </KeyboardAvoidingView>
@@ -156,6 +199,32 @@ const styles = StyleSheet.create({
     minHeight: 80,
     textAlignVertical: 'top',
   },
+
+  /* ---- Currency picker ---- */
+  currencyRow: {
+    flexDirection: 'row',
+    gap: 10,
+    marginBottom: 4,
+  },
+  currencyChip: {
+    flex: 1,
+    paddingVertical: 12,
+    borderRadius: 12,
+    backgroundColor: '#E5E7EB',
+    alignItems: 'center',
+  },
+  currencyChipActive: {
+    backgroundColor: '#4F46E5',
+  },
+  currencyChipText: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: '#374151',
+  },
+  currencyChipTextActive: {
+    color: '#FFFFFF',
+  },
+
   button: {
     backgroundColor: '#4F46E5',
     borderRadius: 12,

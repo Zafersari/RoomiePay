@@ -21,15 +21,27 @@ export default function MainLayout() {
       />
       <Stack.Screen
         name="add-expense"
-        options={{ title: 'Add Expense', headerBackTitle: 'Back' }}
+        options={{ title: 'Harcama Ekle', headerBackTitle: 'Geri' }}
+      />
+      <Stack.Screen
+        name="edit-expense"
+        options={{ title: 'Harcamayı Düzenle', headerBackTitle: 'Geri' }}
       />
       <Stack.Screen
         name="create-group"
-        options={{ title: 'Create Group', headerBackTitle: 'Back' }}
+        options={{ title: 'Grup Oluştur', headerBackTitle: 'Geri' }}
       />
       <Stack.Screen
         name="join-group"
-        options={{ title: 'Join Group', headerBackTitle: 'Back' }}
+        options={{ title: 'Gruba Katıl', headerBackTitle: 'Geri' }}
+      />
+      <Stack.Screen
+        name="group-members"
+        options={{ title: 'Grup Üyeleri', headerBackTitle: 'Geri' }}
+      />
+      <Stack.Screen
+        name="group-balances"
+        options={{ title: 'Borç Durumu', headerBackTitle: 'Geri' }}
       />
     </Stack>
   );

@@ -29,14 +29,14 @@ export default function JoinGroupScreen() {
   const handleJoin = async () => {
     const trimmed = code.trim().toLowerCase();
     if (!trimmed) {
-      Alert.alert('Validation', 'Please enter an invite code.');
+      Alert.alert('Doğrulama', 'Lütfen bir davet kodu girin.');
       return;
     }
 
     setSubmitting(true);
 
     try {
-      /* ---- 1. Find the group by invite code ---- */
+      /* ---- 1. Davet koduyla grubu bul ---- */
       const { data: group, error: lookupError } = await supabase
         .from('groups')
         .select('id, name')
@@ -44,12 +44,15 @@ export default function JoinGroupScreen() {
         .single();
 
       if (lookupError || !group) {
-        Alert.alert('Not Found', 'No group found with that invite code. Please check and try again.');
+        Alert.alert(
+          'Bulunamadı',
+          'Bu davet koduyla eşleşen bir grup bulunamadı. Lütfen kontrol edip tekrar deneyin.'
+        );
         setSubmitting(false);
         return;
       }
 
-      /* ---- 2. Check if already a member ---- */
+      /* ---- 2. Zaten üye mi kontrol et ---- */
       const { data: existing } = await supabase
         .from('group_members')
         .select('group_id')
@@ -58,27 +61,27 @@ export default function JoinGroupScreen() {
         .maybeSingle();
 
       if (existing) {
-        Alert.alert('Already Joined', `You are already a member of "${group.name}".`);
+        Alert.alert('Zaten Üyesiniz', `"${group.name}" grubuna zaten üyesiniz.`);
         setSubmitting(false);
         return;
       }
 
-      /* ---- 3. Join the group ---- */
+      /* ---- 3. Gruba katıl ---- */
       const { error: joinError } = await supabase
         .from('group_members')
         .insert({ group_id: group.id, user_id: user?.id });
 
       if (joinError) {
-        Alert.alert('Error', joinError.message);
+        Alert.alert('Hata', joinError.message);
         setSubmitting(false);
         return;
       }
 
-      Alert.alert('Joined!', `You are now a member of "${group.name}".`, [
-        { text: 'Go to Dashboard', onPress: () => router.back() },
+      Alert.alert('Katıldınız!', `Artık "${group.name}" grubunun bir üyesisiniz.`, [
+        { text: 'Ana Sayfaya Dön', onPress: () => router.back() },
       ]);
     } catch (err) {
-      Alert.alert('Unexpected Error', 'Something went wrong.');
+      Alert.alert('Beklenmeyen Hata', 'Bir şeyler yanlış gitti.');
     } finally {
       setSubmitting(false);
     }
@@ -90,15 +93,15 @@ export default function JoinGroupScreen() {
       behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
     >
       <View style={styles.form}>
-        <Text style={styles.title}>Join a Group</Text>
+        <Text style={styles.title}>Gruba Katıl</Text>
         <Text style={styles.subtitle}>
-          Enter the invite code your roommate shared with you.
+          Ev arkadaşının seninle paylaştığı davet kodunu gir.
         </Text>
 
-        <Text style={styles.label}>Invite Code</Text>
+        <Text style={styles.label}>Davet Kodu</Text>
         <TextInput
           style={styles.input}
-          placeholder="e.g. a1b2c3d4"
+          placeholder="örn. a1b2c3d4"
           placeholderTextColor="#9CA3AF"
           autoCapitalize="none"
           autoCorrect={false}
@@ -113,7 +116,7 @@ export default function JoinGroupScreen() {
           activeOpacity={0.8}
         >
           <Text style={styles.buttonText}>
-            {submitting ? 'Joining…' : 'Join Group'}
+            {submitting ? 'Katılınıyor…' : 'Gruba Katıl'}
           </Text>
         </TouchableOpacity>
 
@@ -122,7 +125,7 @@ export default function JoinGroupScreen() {
           onPress={() => router.back()}
           activeOpacity={0.7}
         >
-          <Text style={styles.cancelText}>Cancel</Text>
+          <Text style={styles.cancelText}>İptal</Text>
         </TouchableOpacity>
       </View>
     </KeyboardAvoidingView>

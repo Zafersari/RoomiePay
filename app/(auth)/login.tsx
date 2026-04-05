@@ -46,14 +46,14 @@ export default function LoginScreen() {
       {/* Header */}
       <View style={styles.header}>
         <Text style={styles.logo}>RoomiePay</Text>
-        <Text style={styles.subtitle}>Sign in to your account</Text>
+        <Text style={styles.subtitle}>Hesabınıza giriş yapın</Text>
       </View>
 
       {/* Form */}
       <View style={styles.form}>
         <TextInput
           style={styles.input}
-          placeholder="Email"
+          placeholder="E-posta"
           placeholderTextColor="#9CA3AF"
           keyboardType="email-address"
           autoCapitalize="none"
@@ -63,7 +63,7 @@ export default function LoginScreen() {
 
         <TextInput
           style={styles.input}
-          placeholder="Password"
+          placeholder="Şifre"
           placeholderTextColor="#9CA3AF"
           secureTextEntry
           value={password}
@@ -77,20 +77,33 @@ export default function LoginScreen() {
           activeOpacity={0.8}
         >
           <Text style={styles.buttonText}>
-            {submitting ? 'Signing in…' : 'Sign In'}
+            {submitting ? 'Giriş yapılıyor…' : 'Giriş Yap'}
           </Text>
         </TouchableOpacity>
       </View>
 
       {/* Footer */}
       <View style={styles.footer}>
-        <Text style={styles.footerText}>Don't have an account? </Text>
+        <Text style={styles.footerText}>Hesabınız yok mu? </Text>
         <Link href="/(auth)/register" asChild>
           <TouchableOpacity>
-            <Text style={styles.link}>Sign Up</Text>
+            <Text style={styles.link}>Kayıt Ol</Text>
           </TouchableOpacity>
         </Link>
       </View>
+
+      {/* Guest join option */}
+      <View style={styles.dividerRow}>
+        <View style={styles.dividerLine} />
+        <Text style={styles.dividerText}>veya</Text>
+        <View style={styles.dividerLine} />
+      </View>
+
+      <Link href="/(auth)/guest-join" asChild>
+        <TouchableOpacity style={styles.guestButton} activeOpacity={0.8}>
+          <Text style={styles.guestButtonText}>Misafir Olarak Gruba Katıl</Text>
+        </TouchableOpacity>
+      </Link>
     </KeyboardAvoidingView>
   );
 }
@@ -159,6 +172,36 @@ const styles = StyleSheet.create({
   link: {
     color: '#4F46E5',
     fontSize: 14,
+    fontWeight: '600',
+  },
+  dividerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginTop: 24,
+    marginBottom: 16,
+  },
+  dividerLine: {
+    flex: 1,
+    height: 1,
+    backgroundColor: '#E5E7EB',
+  },
+  dividerText: {
+    marginHorizontal: 12,
+    fontSize: 13,
+    color: '#9CA3AF',
+    fontWeight: '500',
+  },
+  guestButton: {
+    borderWidth: 1.5,
+    borderColor: '#4F46E5',
+    borderRadius: 12,
+    paddingVertical: 14,
+    alignItems: 'center',
+    backgroundColor: '#EEF2FF',
+  },
+  guestButtonText: {
+    color: '#4F46E5',
+    fontSize: 15,
     fontWeight: '600',
   },
 });

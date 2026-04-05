@@ -27,12 +27,33 @@ export interface GroupMember {
   joined_at: string; // ISO-8601 timestamp
 }
 
+/**
+ * A guest member who joined a group without registering.
+ * Stored in the `guest_members` table.
+ * Guests can only view group expenses — they cannot add, edit, or delete.
+ */
+export interface GuestMember {
+  id: string;
+  group_id: string;
+  display_name: string;
+  created_at: string; // ISO-8601 timestamp
+}
+
+/** Stores Expo Push Tokens for each user's device (`push_tokens` table). */
+export interface PushToken {
+  id: string;
+  user_id: string;
+  token: string; // Expo push token e.g. "ExponentPushToken[xxx]"
+  created_at: string; // ISO-8601 timestamp
+}
+
 /** A single shared expense stored in the `expenses` table. */
 export interface Expense {
   id: string;
   group_id: string;
   paid_by: string; // references User.id
   amount: number;
+  currency: string; // 'TRY' | 'USD' | 'EUR'
   description: string;
   created_at: string; // ISO-8601 timestamp
 }

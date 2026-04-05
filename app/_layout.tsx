@@ -1,9 +1,10 @@
 /**
  * app/_layout.tsx
- * Root layout – wraps the entire app with AuthProvider and
- * handles conditional routing based on authentication state.
+ * Root layout – wraps the entire app with AuthProvider + GuestProvider
+ * and handles conditional routing based on authentication state.
  *
  * If the user has an active session  → show (main) group
+ * If the user is a guest            → show (main) group (read-only)
  * If the user is not authenticated   → show (auth) group
  */
 
@@ -11,12 +12,14 @@ import React, { useEffect } from 'react';
 import { ActivityIndicator, View, StyleSheet } from 'react-native';
 import { Slot, useRouter, useSegments } from 'expo-router';
 import { AuthProvider, useAuth } from '../contexts/AuthContext';
+import { GuestProvider, useGuest } from '../contexts/GuestContext';
 
 /* ------------------------------------------------------------------ */
 /*  Auth gate – redirects based on session state                      */
 /* ------------------------------------------------------------------ */
 function AuthGate() {
   const { session, loading } = useAuth();
+  const { guest } = useGuest();
   const router = useRouter();
   const segments = useSegments();
 
@@ -24,15 +27,16 @@ function AuthGate() {
     if (loading) return; // wait until session is resolved
 
     const inAuthGroup = segments[0] === '(auth)';
+    const isAuthenticated = !!session || !!guest;
 
-    if (!session && !inAuthGroup) {
-      // Not signed in → send to login
+    if (!isAuthenticated && !inAuthGroup) {
+      // Not signed in (neither regular user nor guest) → send to login
       router.replace('/(auth)/login');
-    } else if (session && inAuthGroup) {
-      // Signed in but still on auth screen → send to dashboard
+    } else if (isAuthenticated && inAuthGroup) {
+      // Signed in (or guest) but still on auth screen → send to dashboard
       router.replace('/(main)');
     }
-  }, [session, loading, segments]);
+  }, [session, guest, loading, segments]);
 
   // Show a loading spinner while restoring the session
   if (loading) {
@@ -52,7 +56,9 @@ function AuthGate() {
 export default function RootLayout() {
   return (
     <AuthProvider>
-      <AuthGate />
+      <GuestProvider>
+        <AuthGate />
+      </GuestProvider>
     </AuthProvider>
   );
 }

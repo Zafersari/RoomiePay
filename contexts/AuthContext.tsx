@@ -69,9 +69,9 @@ export function AuthProvider({ children }: PropsWithChildren) {
         email,
         password,
       });
-      if (error) Alert.alert('Sign-In Error', error.message);
+      if (error) Alert.alert('Giriş Hatası', error.message);
     } catch (err) {
-      Alert.alert('Unexpected Error', 'Something went wrong during sign-in.');
+      Alert.alert('Beklenmeyen Hata', 'Giriş yapılırken bir hata oluştu.');
     }
   };
 
@@ -79,24 +79,24 @@ export function AuthProvider({ children }: PropsWithChildren) {
     try {
       const { error } = await supabase.auth.signUp({ email, password });
       if (error) {
-        Alert.alert('Sign-Up Error', error.message);
+        Alert.alert('Kayıt Hatası', error.message);
       } else {
         Alert.alert(
-          'Check Your Email',
-          'A confirmation link has been sent to your inbox.'
+          'E-postanı Kontrol Et',
+          'Gelen kutuna bir onay bağlantısı gönderildi.'
         );
       }
     } catch (err) {
-      Alert.alert('Unexpected Error', 'Something went wrong during sign-up.');
+      Alert.alert('Beklenmeyen Hata', 'Kayıt olurken bir hata oluştu.');
     }
   };
 
   const signOut = async (): Promise<void> => {
     try {
       const { error } = await supabase.auth.signOut();
-      if (error) Alert.alert('Sign-Out Error', error.message);
+      if (error) Alert.alert('Çıkış Hatası', error.message);
     } catch (err) {
-      Alert.alert('Unexpected Error', 'Something went wrong during sign-out.');
+      Alert.alert('Beklenmeyen Hata', 'Çıkış yapılırken bir hata oluştu.');
     }
   };
 
